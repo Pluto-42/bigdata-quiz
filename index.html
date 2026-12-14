@@ -1556,24 +1556,30 @@
 function experimentAnswers(labs) {
   const promptCode = (lab,no) => labs[lab-1].questions[no-1].code;
   const command = (note, code) => [note, {"终端命令":code}];
-  const runJob = (n, input, prepare="") => [
-    "set -eu",
-    'cd "$(dirname "$0")"',
-    'base="lab4/q' + n + '-$(date +%s)-$$"',
-    prepare,
-    'hadoop fs -mkdir -p "$base/input"',
-    'hadoop fs -put ' + input + ' "$base/input/"',
-    ['hadoop jar /apps/hadoop/share/hadoop/tools/lib/hadoop-streaming-*.jar',
-     '-D mapreduce.job.reduces=1',
-     n === 4 ? '-D mapreduce.job.output.key.comparator.class=org.apache.hadoop.mapreduce.lib.partition.KeyFieldBasedComparator -D mapreduce.partition.keycomparator.options=-k1,1n' : '',
-     '-files mapper.py,reducer.py',
-     '-mapper "python3 mapper.py" -reducer "python3 reducer.py"',
-     '-input "$base/input" -output "$base/output"'].filter(Boolean).join(" "),
-    'hadoop fs -cat "$base/output/part-*"'
-  ].filter(Boolean).join("\n");
+  const runJob = (n, input, prepare="") => {
+    const path = "lab4/q" + n;
+    const options = [
+      "hadoop jar /apps/hadoop/share/hadoop/tools/lib/hadoop-streaming-*.jar",
+      "  -D mapreduce.job.reduces=1"
+    ];
+    if (n === 4) {
+      options.push("  -D mapreduce.job.output.key.comparator.class=org.apache.hadoop.mapreduce.lib.partition.KeyFieldBasedComparator");
+      options.push("  -D mapreduce.partition.keycomparator.options=-k1,1n");
+    }
+    options.push("  -files mapper.py,reducer.py", '  -mapper "python3 mapper.py"',
+      '  -reducer "python3 reducer.py"', "  -input " + path + "/input", "  -output " + path + "/output");
+    return [
+      n === 3 ? "" : "set -e",
+      prepare,
+      "hadoop fs -mkdir -p " + path + "/input",
+      "hadoop fs -put " + input + " " + path + "/input/",
+      options.join(" \\" + "\n"),
+      "hadoop fs -cat " + path + "/output/part-*"
+    ].filter(Boolean).join("\n");
+  };
   const sparkStart = `from pyspark.sql import SparkSession
-spark = (SparkSession.builder.master("local[2]").appName("Practice")
-         .config("spark.sql.shuffle.partitions", "4").getOrCreate())`;
+
+spark = SparkSession.builder.master("local[2]").getOrCreate()`;
   const rdd = code => sparkStart + "\nsc = spark.sparkContext\n\n" + code;
   const sql = code => sparkStart + "\nfrom pyspark.sql import functions as F\n\n" + code;
   return {
@@ -1588,53 +1594,93 @@ ls -l`),
     "lab1-q3": ["在 test 中右键单击 b.txt，选择文本编辑器，输入 Hello, Linux! 并保存。关闭后重新打开 b.txt，核实内容。截图同时显示文件名和正文。"],
     "lab1-q4": ["在本机桌面创建 a1.txt，输入一行文字并保存。使用远程桌面工具栏的上传功能选择 a1.txt，将收到的文件放入远程桌面的 test 文件夹。再从远程文件管理器选中 test/b.txt，使用下载功能保存到本机桌面。分别打开两个目标文件，核对文件名与内容，保留上传和下载过程截图。"],
     "lab1-q5": ["① 在本机打开 a1.txt，全选并复制。② 打开远程桌面工具栏的剪贴板，粘贴内容并发送到远程端。③ 在远程端新建 b1.txt，粘贴并保存。④ 在 b1.txt 中全选、复制，从平台剪贴板取回文本，在本机 a1.txt 中全选并粘贴，保存后核对两端内容。"],
-    "lab1-q6": ["random.sample 不重复抽取 20 个两位数。排序键的第一项让奇数排在前面，第二项让每组内部升序。输出首行是原列表，次行是排序结果。上传后在 test 文件夹打开终端。", {
+    "lab1-q6": ["每次生成一个两位数，检查它是否已经在列表里。凑齐 20 个不同的数后，将奇数和偶数分别放进两个列表，各自从小到大排序，再把偶数接在奇数后面。", {
       "p1.py":`import random
 
-nums = random.sample(range(10, 100), 20)
+nums = []
+while len(nums) < 20:
+    x = random.randint(10, 99)
+    if x not in nums:
+        nums.append(x)
+
 print(nums)
-print(sorted(nums, key=lambda x: (x % 2 == 0, x)))`,
+
+odd = []
+even = []
+for x in nums:
+    if x % 2 == 1:
+        odd.append(x)
+    else:
+        even.append(x)
+
+odd.sort()
+even.sort()
+result = odd + even
+print(result)`,
       "终端命令":"python3 p1.py > result.txt\ncat result.txt"
     }],
     "lab1-q7": ["将 p2.py 和 p2.txt 放在同一目录。共举手 147 次，一至四年级依次为 35、48、39、25 次，占 23.8%、32.7%、26.5%、17.0%。扇区大小取各年级的举手总次数。", {
-      "p2.py":String.raw`import csv
-from collections import Counter
-import matplotlib.pyplot as plt
+      "p2.py":String.raw`import matplotlib.pyplot as plt
 
 def get_tuplelist(filename):
+    rows = []
     with open(filename, encoding="utf-8") as f:
-        return [(grade, int(n)) for name, grade, n in csv.reader(f, delimiter="\t")]
+        for line in f:
+            parts = line.strip().split("\t")
+            grade = parts[1]
+            times = int(parts[2])
+            rows.append((grade, times))
+    return rows
 
 def get_grade(rows):
-    return [grade for grade, n in rows]
+    grades = []
+    for row in rows:
+        grades.append(row[0])
+    return grades
 
 rows = get_tuplelist("p2.txt")
 grades = get_grade(rows)
-labels = sorted(set(grades), key=grades.index)
-totals = Counter()
-for grade, n in rows:
-    totals[grade] += n
-values = [totals[g] for g in labels]
-for g in labels:
-    print(g, totals[g], "{:.1%}".format(totals[g] / sum(values)))
-plt.rcParams["font.sans-serif"] = ["Noto Sans CJK SC", "SimHei", "Arial Unicode MS", "Songti SC", "DejaVu Sans"]
+
+# 每个年级只放进列表一次
+labels = []
+for grade in grades:
+    if grade not in labels:
+        labels.append(grade)
+
+# 依次计算每个年级的举手总次数
+values = []
+for grade in labels:
+    total = 0
+    for row in rows:
+        if row[0] == grade:
+            total += row[1]
+    values.append(total)
+
+all_times = sum(values)
+for i in range(len(labels)):
+    percent = values[i] / all_times * 100
+    print(labels[i], values[i], str(round(percent, 1)) + "%")
+
+plt.rcParams["font.sans-serif"] = ["SimHei", "Arial Unicode MS", "Noto Sans CJK SC"]
 plt.pie(values, labels=labels, autopct="%.1f%%")
 plt.axis("equal")
-plt.tight_layout()
 plt.show()`,
       "终端命令":"python3 p2.py"
     }],
-    "lab1-q8": ["先筛选英文字母，再统一转换成大写，最后按 A 至 Z 输出出现过的字母。输入 AaB! c3b 时，依次得到 A 2、B 2、C 1。", {
-      "p3.py":`from string import ascii_letters, ascii_uppercase
+    "lab1-q8": ["把输入统一转成大写。每个英文字母第一次出现时记为 1，以后每出现一次就加 1。按字母顺序输出。输入 AaB! c3b 时，依次得到 A 2、B 2、C 1。", {
+      "p3.py":`s = input()
+s = s.upper()
+d = {}
 
-counts = {}
-for char in input():
-    if char in ascii_letters:
-        key = char.upper()
-        counts[key] = counts.get(key, 0) + 1
-for key in ascii_uppercase:
-    if key in counts:
-        print(key, counts[key])`,
+for c in s:
+    if 'A' <= c <= 'Z':
+        if c in d:
+            d[c] += 1
+        else:
+            d[c] = 1
+
+for c in sorted(d):
+    print(c, d[c])`,
       "终端命令":"python3 p3.py"
     }],
     "lab2-q1": command("根目录列出一级目录。pwd 显示当前位置，whoami 显示用户名。最后两条命令分别显示用户和用户组的前五条记录。",`ls -l /
@@ -1674,7 +1720,7 @@ ls -ld /tmp/test`),
     "lab2-q23": ["两次 sleep 20 都在后台运行，脚本无需等待 40 秒。$! 只显示第二个 sleep 的进程号。两轮重定向均使用单个大于号，最终两个文件保留第二轮输出。立即检查进程，PID 以实际运行为准。",{"work.sh":promptCode(2,23),"终端命令":"bash work.sh\nps -ef | grep '[s]leep 20'\nhead etc_list.txt bash_proc.txt"}],
     "lab3-q1": command("在实验平台终端启动 HDFS，检查启动日志中是否出现 NameNode、DataNode 和 SecondaryNameNode。",promptCode(3,1)),
     "lab3-q2": command("单机实验环境应列出 NameNode、DataNode、SecondaryNameNode 和本次运行的 Jps。进程号随启动变化。","jps"),
-    "lab3-q3": command("在课程专用 HDFS 环境顺序执行，确认 /dir1、/dir2 和本地目标文件均为本题新建。修改所有者需要 HDFS 超级用户权限。追加时通过标准输入传入 test2。test3 应有 6 行，/dir2 有 2 个文件，合并后共 9 行。最后两条命令只用于清理本题目录。",String.raw`hdfs dfs -mkdir /dir1 /dir2
+    "lab3-q3": command("在课程专用 HDFS 环境顺序执行，确认 /dir1、/dir2 和本地目标文件均为本题新建。修改所有者需要 HDFS 超级用户权限。先把 test2 下载到本地，再把它追加到 test3，得到 6 行。查看 -count 输出的第二列，/dir2 应有 2 个文件，合并后共 9 行。最后两条命令只用于清理本题目录。",String.raw`hdfs dfs -mkdir /dir1 /dir2
 printf 'one\ntwo\nthree\n' > test1
 printf 'four\nfive\nsix\n' > test2
 hdfs dfs -put test1 /dir1/
@@ -1688,10 +1734,11 @@ hdfs dfs -du -h /dir1/dir11/test3
 hdfs dfs -ls /dir1/dir11/test3
 hdfs dfs -chmod 777 /dir1/dir11/test3
 hdfs dfs -chown zeno:hadoop /dir1/dir11/test3
-hdfs dfs -cat /dir2/test2 | hdfs dfs -appendToFile - /dir1/dir11/test3
+hdfs dfs -get /dir2/test2 append.txt
+hdfs dfs -appendToFile append.txt /dir1/dir11/test3
 hdfs dfs -cat /dir1/dir11/test3
 hdfs dfs -cp /dir1/dir11/test3 /dir2/file1
-hdfs dfs -count /dir2 | awk '{print $2}'
+hdfs dfs -count /dir2
 hdfs dfs -find / -name file1
 hdfs dfs -getmerge /dir2 merge.txt
 cat merge.txt
@@ -1700,118 +1747,201 @@ hdfs dfs -rm -r /dir2`),
     "lab3-q4": command("检查停止日志。关闭后再次运行 jps，确认三个 HDFS 服务进程已退出。",promptCode(3,4)+"\njps"),
     "lab4-q1": command("在实验环境启动 HDFS 与 YARN，检查两组启动日志。",promptCode(4,1)),
     "lab4-q2": command("核对五个服务进程。HDFS 包括 NameNode、DataNode 和 SecondaryNameNode，YARN 包括 ResourceManager 和 NodeManager。","jps"),
-    "lab4-q3": ["在独立目录保存成绩文件和两个 Python 文件，启动 Hadoop 后逐行执行命令。Mapper 输出学号和成绩，Reducer 对同一学号的记录计数并求平均。每条记录对应一门课。", {
+    "lab4-q3": ["Mapper 输出学号和成绩。Hadoop 会把同一学号的成绩排在一起。Reducer 每读一行就累加分数和课程数，遇到新学号时输出上一名学生的结果。循环结束后再输出最后一名。在文件所在目录执行命令，重跑时将路径中的 q3 统一换成新目录名。", {
       "mapper.py":String.raw`import csv
 import sys
 
-for sid, course, score in csv.reader(sys.stdin):
-    print(sid, int(score), sep="\t")`,
-      "reducer.py":String.raw`import csv
-import sys
-from itertools import groupby
+for row in csv.reader(sys.stdin):
+    student = row[0]
+    score = row[2]
+    print(student, score, sep="\t")`,
+      "reducer.py":String.raw`import sys
 
-data = csv.reader(sys.stdin, delimiter="\t")
-for sid, rows in groupby(data, key=lambda row: row[0]):
-    scores = [int(row[1]) for row in rows]
-    print(sid, len(scores), "{:.2f}".format(sum(scores) / len(scores)), sep="\t")`,
+last_key = None
+total = 0
+count = 0
+
+for line in sys.stdin:
+    parts = line.split()
+    student = parts[0]
+    score = int(parts[1])
+
+    if last_key is not None and student != last_key:
+        print(last_key, count, "%.2f" % (total / count), sep="\t")
+        total = 0
+        count = 0
+
+    total += score
+    count += 1
+    last_key = student
+
+if count > 0:
+    print(last_key, count, "%.2f" % (total / count), sep="\t")`,
       "scores.txt":promptCode(4,3),
-      "终端命令":runJob(3,"scores.txt").split("\n").slice(2).join("\n"),
+      "终端命令":runJob(3,"scores.txt"),
       "结果（学号、课程数、平均成绩）":"230001  3  88.67\n230002  2  83.50\n230003  2  86.00"
     }],
-    "lab4-q4": ["在单独目录保存三个程序文件，执行 bash run_q4.sh。脚本生成三个输入文件。以数字为键，使用数值比较器并指定一个 Reducer，保证全局升序和连续行号。", {
+    "lab4-q4": ["在文件所在目录执行 bash run_q4.sh。脚本创建三个输入文件。Hadoop 按第一列的数值升序排列，交给一个 Reducer。每读到一个数字，行号就加 1。重跑时将路径中的 q4 统一换成新目录名。", {
       "mapper.py":String.raw`import sys
 
 for line in sys.stdin:
     print(int(line), 1, sep="\t")`,
-      "reducer.py":String.raw`import csv
-import sys
+      "reducer.py":String.raw`import sys
 
-for index, row in enumerate(csv.reader(sys.stdin, delimiter="\t"), 1):
-    print(index, row[0], sep="\t")`,
+number = 0
+for line in sys.stdin:
+    parts = line.split()
+    number += 1
+    print(number, parts[0], sep="\t")`,
       "run_q4.sh":runJob(4,"file1.txt file2.txt file3.txt",String.raw`printf '%s\n' 33 37 12 40 > file1.txt
 printf '%s\n' 45 16 39 58 > file2.txt
 printf '%s\n' 19 48 25 > file3.txt`),
       "排序结果":"1 12\n2 16\n3 19\n4 25\n5 33\n6 37\n7 39\n8 40\n9 45\n10 48\n11 58"
     }],
-    "lab4-q5": ["在单独目录保存四个文件并执行 bash run_q5.sh。允许同一买家重复购买，每件商品输出一次，按商品名汇总。每次随机生成的销量可以不同，各项相加应为 400。", {
+    "lab4-q5": ["在文件所在目录执行 bash run_q5.sh。每位买家抽取 4 次，允许重复。Mapper 每读到一件商品就输出商品名和 1。Reducer 遇到新商品时，先输出上一种商品的销量，再从零开始计数。所有销量相加应为 400。重跑时将路径中的 q5 统一换成新目录名。", {
       "generate_buy.py":String.raw`import random
 
 goods = ["笔记本", "鼠标", "键盘", "耳机", "显示器", "充电宝"]
 with open("buy.txt", "w", encoding="utf-8") as f:
     for i in range(1, 101):
-        items = [random.choice(goods) for _ in range(4)]
-        f.write("买家{}:{}\n".format(i, ",".join(items)))`,
+        items = []
+        for j in range(4):
+            item = random.choice(goods)
+            items.append(item)
+        f.write("买家" + str(i) + ":" + ",".join(items) + "\n")`,
       "mapper.py":String.raw`import csv
 import sys
 
 for products in csv.reader(sys.stdin):
-    products[0] = products[0].split(":", 1)[1]
+    first = products[0].split(":", 1)
+    products[0] = first[1]
     for name in products:
         print(name, 1, sep="\t")`,
       "reducer.py":String.raw`import sys
-import csv
-from itertools import groupby
 
-data = csv.reader(sys.stdin, delimiter="\t")
-for name, rows in groupby(data, key=lambda row: row[0]):
-    print(name, sum(int(row[1]) for row in rows), sep="\t")`,
+last_key = None
+total = 0
+for line in sys.stdin:
+    parts = line.strip().split("\t")
+    name = parts[0]
+    if last_key is not None and name != last_key:
+        print(last_key, total, sep="\t")
+        total = 0
+    total += int(parts[1])
+    last_key = name
+
+if last_key is not None:
+    print(last_key, total, sep="\t")`,
       "run_q5.sh":runJob(5,"buy.txt","python3 generate_buy.py")
     }],
-    "lab4-q6": ["将 phone.txt 与三个程序文件放在同一目录，执行 bash run_q6.sh。中间字段数量不固定，从末尾取流量字段，号码按字符串分组。22 行合并成 21 组，总流量为 459290。重复号码的上行、下行和总流量分别为 2034、5892、7926。", {
+    "lab4-q6": ["在 phone.txt 和程序所在目录执行 bash run_q6.sh。倒数第三列是上行流量，倒数第二列是下行流量。分别累加这两列，换号码时输出结果。22 行合并成 21 组，总流量为 459290。重复号码的上行、下行和总流量分别为 2034、5892、7926。重跑时将路径中的 q6 统一换成新目录名。", {
       "mapper.py":String.raw`import sys
 
 for line in sys.stdin:
     fields = line.split()
-    print(fields[0], int(fields[-3]), int(fields[-2]), sep="\t")`,
-      "reducer.py":String.raw`import csv
-import sys
-from itertools import groupby
+    phone = fields[0]
+    up = fields[-3]
+    down = fields[-2]
+    print(phone, up, down, sep="\t")`,
+      "reducer.py":String.raw`import sys
 
-data = csv.reader(sys.stdin, delimiter="\t")
-for phone, rows in groupby(data, key=lambda row: row[0]):
-    up = down = 0
-    for _, u, d in rows:
-        up += int(u)
-        down += int(d)
-    print(phone, up, down, up + down, sep="\t")`,
+last_key = None
+up = 0
+down = 0
+for line in sys.stdin:
+    parts = line.split()
+    phone = parts[0]
+    if last_key is not None and phone != last_key:
+        print(last_key, up, down, up + down, sep="\t")
+        up = 0
+        down = 0
+    up += int(parts[1])
+    down += int(parts[2])
+    last_key = phone
+
+if last_key is not None:
+    print(last_key, up, down, up + down, sep="\t")`,
       "run_q6.sh":runJob(6,"phone.txt")
     }],
     "lab5-q1": ["附件中有 7 条记录，最高的三个成绩依次为 95、92、90，分别来自 lisi、zhaojiu、zhangsan。将成绩转成整数后使用 top(3)。",{
-      "PySpark":rdd(`import csv
-
-rows = sc.textFile("stu-Scores1.txt").mapPartitions(lambda lines: csv.reader(lines))
-print(rows.map(lambda row: int(row[1])).top(3))`)
+      "PySpark":rdd(`lines = sc.textFile("stu-Scores1.txt")
+rows = lines.map(lambda line: line.split(","))
+scores = rows.map(lambda row: int(row[1]))
+print(scores.top(3))`)
     }],
     "lab5-q2": ["① 设计部 3 人。② 男职工 5 人，女职工 2 人。③ 设计部 24600 元，销售部 16400 元，综合部 16200 元。④ 孙树和赵海媚均在综合部，分别为 52 岁和 50 岁。⑤ 孙树的工资最高，为 8900 元。",{
       "PySpark":rdd(promptCode(5,2)+`
-from operator import add
-
 staff = sc.parallelize(data)
-print(staff.filter(lambda x: x[4] == "设计部").count())
-print(staff.map(lambda x: (x[2], 1)).reduceByKey(add).collect())
-print(staff.map(lambda x: (x[4], x[5])).reduceByKey(add).collect())
-print(staff.filter(lambda x: x[3] >= 50).map(lambda x: (x[1], x[4])).collect())
-print(staff.max(key=lambda x: x[5])[1])`)
+
+# 1 统计设计部人数
+design = staff.filter(lambda x: x[4] == "设计部")
+print(design.count())
+
+# 2 每名员工记 1 人，按性别相加
+gender = staff.map(lambda x: (x[2], 1))
+people = gender.reduceByKey(lambda a, b: a + b)
+print(people.collect())
+
+# 3 按部门加总工资
+salary = staff.map(lambda x: (x[4], x[5]))
+total = salary.reduceByKey(lambda a, b: a + b)
+print(total.collect())
+
+# 4 筛选年龄在 50 岁及以上的员工
+older = staff.filter(lambda x: x[3] >= 50)
+for person in older.collect():
+    print(person[1], person[4])
+
+# 5 先找最高工资，再查对应的姓名
+pay = staff.map(lambda x: x[5])
+highest = pay.max()
+best = staff.filter(lambda x: x[5] == highest)
+for person in best.collect():
+    print(person[1])`)
     }],
     "lab5-q3": ["按姓名分组后求平均，保留两位小数。Lisi 83.67，Wangwu 88.33，Zhangsan 89.67，Zhaoliu 88.67。",{
-      "PySpark":rdd(`lines = sc.textFile("scores-[123].txt")
-pairs = lines.map(lambda line: line.split()).map(lambda x: (x[0], int(x[1])))
-averages = pairs.groupByKey().mapValues(lambda scores: sum(scores) / len(scores))
-for name, avg in averages.sortByKey().collect():
-    print(name, "{:.2f}".format(avg))`)
+      "PySpark":rdd(`course1 = sc.textFile("scores-1.txt")
+course2 = sc.textFile("scores-2.txt")
+course3 = sc.textFile("scores-3.txt")
+lines = sc.union([course1, course2, course3])
+
+rows = lines.map(lambda line: line.split())
+pairs = rows.map(lambda x: (x[0], int(x[1])))
+groups = pairs.groupByKey()
+
+def average(scores):
+    scores = list(scores)
+    return sum(scores) / len(scores)
+
+result = groups.mapValues(average)
+for name, score in result.collect():
+    print(name, "%.2f" % score)`)
     }],
     "lab5-q4": ["按姓名分别排序，保留每组前三个分数，输出的姓名大小写与附件一致。",{
       "PySpark":rdd(`lines = sc.textFile("stu-scores2.txt")
-pairs = lines.map(lambda line: line.split()).map(lambda x: (x[0], int(x[1])))
-top = pairs.groupByKey().mapValues(lambda values: sorted(values, reverse=True)[:3])
-for name, scores in top.sortByKey().collect():
-    print(name, *scores)`),
+rows = lines.map(lambda line: line.split())
+pairs = rows.map(lambda x: (x[0], int(x[1])))
+groups = pairs.groupByKey()
+
+def top3(scores):
+    scores = list(scores)
+    scores.sort(reverse=True)
+    return scores[:3]
+
+result = groups.mapValues(top3)
+result = result.sortByKey()
+for name, scores in result.collect():
+    print(name, scores[0], scores[1], scores[2])`),
       "结果":"lisi 88 85 82\nwangwu 98 97 93\nzhangsan 94 90 87"
     }],
-    "lab5-q5": ["广播变量保存阈值，任务只在数值严格大于 3000 时累加。执行一次 foreach 后在驱动端读取累加器，用原列表复核。每次重新运行都创建新的累加器。",{
+    "lab5-q5": ["广播变量保存阈值 3000。foreach 会对每个数调用一次 record，只有严格大于 3000 才加 1。最后读取累加器。随机数每次不同，结果也可能不同。",{
       "PySpark":rdd(`import random
 
-numbers = [random.randrange(10000) for _ in range(100)]
+numbers = []
+for i in range(100):
+    n = random.randint(0, 9999)
+    numbers.append(n)
+
 values = sc.parallelize(numbers)
 limit = sc.broadcast(3000)
 count = sc.accumulator(0)
@@ -1821,35 +1951,51 @@ def record(n):
         count.add(1)
 
 values.foreach(record)
-print(count.value)
-assert count.value == sum(n > 3000 for n in numbers)`)
+print(count.value)`)
     }],
     "lab6-q1": ["① 9 个订单号，其中 8 单有已完成菜品。② 庭院点过牛肉汤和牛肉包。③ 小计为数量乘单价。④ 已完成的菜品共 488 元，含取消项目的全部明细合计 574 元。⑤ 共向 6 家下单，在 5 家实际消费。⑥ 好日子消费最多，68 + 38 + 58 = 164 元。⑦ 听海的菌菇单价最高，为 78 元。⑧ 对全部明细先按商家降序，再按小计升序排列。",{
       "PySpark":sql(`# 保留订单号的前导零，只转换数量和单价
 orders = spark.read.csv("spark-df-zy1.txt", header=True)
-detail = (orders.withColumn("数量", F.col("数量").cast("int"))
-          .withColumn("单价", F.col("单价").cast("int"))
-          .withColumn("小计", F.col("数量") * F.col("单价")))
-paid = detail.filter(F.col("状态") == "已完成")
+orders = orders.withColumn("数量", orders["数量"].cast("int"))
+orders = orders.withColumn("单价", orders["单价"].cast("int"))
 
-# 1、2 按订单号去重，查询庭院的菜品
-print(detail.select("订单号").distinct().count())
-print(paid.select("订单号").distinct().count())
-detail.filter(F.col("商家") == "庭院").select("品名").distinct().show()
+# 1 同一订单有多道菜，只算一次下单
+ids = orders.select("订单号").distinct()
+print(ids.count())
 
-# 3、4 部分订单只有个别菜品取消，按明细状态计算支出
+# 2 查询庭院的菜品
+yard = orders.filter(orders["商家"] == "庭院")
+names = yard.select("品名").distinct()
+names.show()
+
+# 3 计算每道菜的小计
+detail = orders.withColumn("小计", orders["数量"] * orders["单价"])
 detail.select("订单号", "品名", "小计", "状态").show()
-print(paid.agg(F.sum("小计")).first()[0])
-print(detail.agg(F.sum("小计")).first()[0])
 
-# 5、6 分别统计下单商家和实际消费商家
-shops = paid.groupBy("商家").agg(F.sum("小计").alias("消费额"))
-print(detail.select("商家").distinct().count(), shops.count())
+# 4 按菜品状态排除已取消的项目
+paid = detail.filter(detail["状态"] == "已完成")
+paid_ids = paid.select("订单号").distinct()
+print(paid_ids.count())
+paid.select(F.sum("小计")).show()
+detail.select(F.sum("小计")).show()
+
+# 5 分别统计下单和实际消费的商家数
+all_shops = detail.select("商家").distinct()
+paid_shops = paid.select("商家").distinct()
+print(all_shops.count(), paid_shops.count())
+
+# 6 按商家汇总，再按消费额从高到低排序
+shops = paid.groupBy("商家").sum("小计")
+shops = shops.toDF("商家", "消费额")
 shops.orderBy(F.desc("消费额")).show(1)
 
-# 7、8 按单价选最贵的菜，按指定顺序排列全部明细
-paid.orderBy(F.desc("单价")).select("商家", "品名", "单价").show(1)
-detail.orderBy(F.desc("商家"), F.asc("小计")).show(truncate=False)`)
+# 7 单价最高的菜
+dishes = paid.select("商家", "品名", "单价")
+dishes.orderBy(F.desc("单价")).show(1)
+
+# 8 商家降序，小计升序
+result = detail.orderBy(F.desc("商家"), F.asc("小计"))
+result.show(truncate=False)`)
     }],
     "lab6-q2": [`① 原表有 203 行、5 列。② 中标率等于发牌数除以申请人数。先转换年份与英文月份，再按数值排序。
 ③ 2018 年 1 至 12 月中标率依次为 5.3832%、5.0256%、4.5403%、5.8133%、5.1433%、5.1390%、5.1375%、5.3965%、6.7209%、5.8990%、6.6342%、7.7671%。
@@ -1861,25 +2007,37 @@ raw = spark.read.csv("vehicle.csv", header=True, inferSchema=True)
 print(raw.count(), len(raw.columns))
 df = raw.toDF("date", "issued", "lowest", "average", "applicants")
 
-# 2 日期中连字符左侧为年份减 2000，右侧为英文月份
+# 2 例如把 2-Feb 拆成 2 和 Feb，再转换为 2002 年 2 月
 parts = F.split("date", "-")
-months = "Jan Feb Mar Apr May Jun Jul Aug Sep Oct Nov Dec".split()
-month_id = F.create_map(*[F.lit(v) for i, m in enumerate(months, 1) for v in (m, i)])
-df = (df.withColumn("year", parts[0].cast("int") + 2000)
-      .withColumn("month", month_id[parts[1]])
-      .withColumn("rate", F.col("issued") / F.col("applicants")))
+df = df.withColumn("year", parts[0].cast("int") + 2000)
+df = df.withColumn("month", parts[1])
+months = {
+    "Jan": "1", "Feb": "2", "Mar": "3", "Apr": "4",
+    "May": "5", "Jun": "6", "Jul": "7", "Aug": "8",
+    "Sep": "9", "Oct": "10", "Nov": "11", "Dec": "12"
+}
+df = df.replace(months, subset=["month"])
+df = df.withColumn("month", df["month"].cast("int"))
+df = df.withColumn("rate", df["issued"] / df["applicants"])
 
 # 3 逐月显示中标率
-y18 = df.filter(F.col("year") == 2018)
-y18.orderBy("month").select("month", "rate", F.round(F.col("rate")*100, 4).alias("百分比")).show()
+y18 = df.filter(df["year"] == 2018)
+monthly = y18.orderBy("month")
+monthly = monthly.withColumn("百分比", F.round(monthly["rate"] * 100, 4))
+monthly.select("month", "rate", "百分比").show()
 
-# 4、5 比较平均价和未舍入的中标率
-high = df.filter(F.col("average") > 90000)
-high.orderBy("year", "month").select("year", "month", "average").show()
-y18.orderBy(F.desc("rate")).select("month", "rate").show(1)
+# 4 平均中标价超过 9 万元的月份
+high = df.filter(df["average"] > 90000)
+high = high.orderBy("year", "month")
+high.select("year", "month", "average").show()
 
-# 6 按年取每月最低价中的最小值
-df.groupBy("year").agg(F.min("lowest").alias("min_price")).orderBy("year").show()`)
+# 5 按原始中标率排序，取第一行
+best = y18.orderBy(F.desc("rate"))
+best.select("month", "rate").show(1)
+
+# 6 按年取最低中标价
+lowest = df.groupBy("year").min("lowest")
+lowest.orderBy("year").show()`)
     }],
     "lab6-q3": [`① 2021 年中国排放总量为 11472.369171 百万吨，人均 8.045741 吨。
 ② 按示例排除全球汇总和国际运输，各国及地区历史累计排放 1693867.357528 百万吨。
@@ -1893,36 +2051,65 @@ import matplotlib.pyplot as plt
 
 # 排除汇总项和总量为零的记录，按示例将缺失的人均值补为零
 raw = spark.read.csv("co2.csv", header=True, inferSchema=True, nullValue="NA")
-df = (raw.filter(~F.col("Country").isin("Global", "International Transport"))
-      .filter(F.col("Total") != 0).na.fill(0)
-      .withColumnRenamed("Per Capita", "PerCapita")
-      .withColumn("Total", F.col("Total").cast("decimal(20,6)")).cache())
+df = raw.filter(raw["Country"] != "Global")
+df = df.filter(df["Country"] != "International Transport")
+df = df.filter(df["Total"] != 0)
+df = df.withColumnRenamed("Per Capita", "PerCapita")
+df = df.fillna(0, subset=["PerCapita"])
+df = df.withColumn("Total", df["Total"].cast("decimal(20,6)"))
 
-# 1、2 查询中国 2021 年的记录和各国历史排放总量
-latest = df.filter(F.col("Year") == 2021)
-latest.filter(F.col("Country") == "China").show(truncate=False)
-total = df.agg(F.sum("Total")).first()[0]
+# 1 中国 2021 年的排放数据
+latest = df.filter(df["Year"] == 2021)
+china2021 = latest.filter(latest["Country"] == "China")
+china2021.show(truncate=False)
+
+# 2 求和结果只有一行，取出这一行的第一个数
+totals = df.select(F.sum("Total"))
+row = totals.first()
+total = row[0]
 print(total)
 
 # 3 按历年平均人均排放量取前 20 名
-means = df.groupBy("Country").agg(F.avg("PerCapita").alias("avg_pc"))
-top = means.orderBy(F.desc("avg_pc")).take(20)
+means = df.groupBy("Country").avg("PerCapita")
+means = means.toDF("Country", "avg_pc")
+means = means.orderBy(F.desc("avg_pc"))
+top = means.take(20)
+
+countries = []
+averages = []
+for row in top:
+    countries.append(row["Country"])
+    averages.append(row["avg_pc"])
+
 plt.figure(figsize=(10, 7))
-plt.barh([r["Country"] for r in top], [r["avg_pc"] for r in top])
+plt.barh(countries, averages)
 plt.gca().invert_yaxis()
 plt.xlabel("Mean CO2 per capita (tonnes)")
 plt.tight_layout()
 plt.show()
 
-# 4、5 比较单年总量和 2021 年人均值
-df.orderBy(F.desc("Total")).select("Country", "Year", "Total").show(1)
-latest.orderBy(F.desc("PerCapita")).select("Country", "PerCapita").show(1)
+# 4 单年排放总量最高的国家和年份
+peak = df.orderBy(F.desc("Total"))
+peak.select("Country", "Year", "Total").show(1)
+
+# 5 2021 年人均排放最高的国家
+leader = latest.orderBy(F.desc("PerCapita"))
+leader.select("Country", "PerCapita").show(1)
 
 # 6 按时间顺序绘制中国排放总量
-china = df.filter((F.col("Country") == "China") & (F.col("Year") >= 2000))
-series = china.orderBy("Year").select("Year", "Total").collect()
+china = df.filter(df["Country"] == "China")
+china = china.filter(china["Year"] >= 2000)
+china = china.orderBy("Year")
+series = china.select("Year", "Total").collect()
+
+years = []
+amounts = []
+for row in series:
+    years.append(row["Year"])
+    amounts.append(float(row["Total"]))
+
 plt.figure(figsize=(9, 4))
-plt.plot([r[0] for r in series], [float(r[1]) for r in series], marker="o")
+plt.plot(years, amounts, marker="o")
 plt.xlabel("Year")
 plt.ylabel("China CO2 (Mt)")
 plt.tight_layout()
@@ -1930,19 +2117,25 @@ plt.show()
 
 # 7 在每个年份内部排名，保留并列第一
 w = Window.partitionBy("Year").orderBy(F.desc("Total"))
-annual = (df.withColumn("pos", F.rank().over(w)).filter("pos = 1")
-          .select("Year", "Country", "Total").orderBy("Year", "Country"))
+ranked = df.withColumn("pos", F.rank().over(w))
+annual = ranked.filter(ranked["pos"] == 1)
+annual = annual.select("Year", "Country", "Total")
+annual = annual.orderBy("Year", "Country")
 annual.show(annual.count(), truncate=False)
 
 # 8 查询 2021 年前十名
-latest.orderBy(F.desc("Total")).select("Country", "Total").show(10, truncate=False)
+top10 = latest.orderBy(F.desc("Total"))
+top10.select("Country", "Total").show(10, truncate=False)
 
-# 9、10 合并显示历史排放总量和百分比，分母与第二问一致
-sums = df.groupBy("Country").agg(F.sum("Total").alias("emissions"))
-shares = (sums.withColumn("percent", F.col("emissions") * 100.0 / float(total))
-          .orderBy(F.desc("emissions"), "Country"))
-shares.show(shares.count(), truncate=False)
-df.unpersist()`)
+# 9 按国家计算历史总量
+sums = df.groupBy("Country").sum("Total")
+sums = sums.toDF("Country", "emissions")
+sums = sums.orderBy(F.desc("emissions"))
+
+# 10 用第二问的总量计算占比，和第九问一起输出
+percent = sums["emissions"] / float(total) * 100
+shares = sums.withColumn("percent", percent)
+shares.show(shares.count(), truncate=False)`)
     }],
   };
 }
