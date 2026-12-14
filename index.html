@@ -715,6 +715,10 @@
   .lab-submit { color: var(--secondary); font-size: 14px; margin: 12px 0; }
   .lab-submit strong { color: var(--accent); margin-right: 9px; }
   .lab-card .explain-body { white-space: pre-wrap; }
+  .lab-card .solution-file { display: flex; align-items: center; justify-content: space-between; gap: 8px; margin-top: 14px; color: var(--secondary); font-weight: 600; font-size: 14px; }
+  .lab-card .code-block { white-space: pre; overflow-wrap: normal; max-width: 100%; }
+  .lab-card .code-block code { white-space: inherit; }
+  .lab-card .explain-box { min-width: 0; }
   .lab-mode :is(#topGradeBtn, #orderModeBtn, .mini-stats, .sheet-legend,
                 #toggleAllAnsBtn, #resetChapterBtn, .shortcut-hint .quiz-only) {
     display: none;
@@ -1250,13 +1254,6 @@
     gap: 7px;
   }
 
-  .side-footnote {
-    font-size: 12px;
-    color: var(--muted);
-    line-height: 1.55;
-    margin: 0;
-  }
-
   /* Custom Confirm Modal */
   .modal-backdrop {
     position: fixed;
@@ -1397,14 +1394,6 @@
       grid-template-columns: repeat(5, 1fr);
     }
   }
-  #usageChoice {
-    margin: 0 0 14px; padding: 12px 16px; border-radius: 12px;
-    background: var(--card); border: 1px solid var(--border);
-    font-size: 14px; line-height: 1.7; color: var(--secondary);
-  }
-  #usageChoice summary { cursor: pointer; color: var(--secondary); }
-  #usageChoice p { margin: 8px 0; }
-  #usageSettings { margin-top: 8px }
 </style>
 </head>
 <body>
@@ -1458,11 +1447,6 @@
 
 <main class="layout">
   <section class="workspace" aria-label="刷题区">
-    <details id="usageChoice" hidden>
-      <summary id="usageStatus"></summary>
-      <p>练习记录自动保存在本浏览器。线上版默认统计访问、活跃时长、题目对错、复习操作和附件点击，使用随机标识区分浏览器，展示最近 30 天的汇总。不会上传姓名、学号或具体选项。关闭后停止发送，进度照常保存。</p>
-      <button id="usageSwitch" class="btn sm" type="button"></button>
-    </details>
     <div class="controls-card">
       <div class="controls-row">
         <div class="toolbar" role="tablist" aria-label="刷题视图模式">
@@ -1549,12 +1533,8 @@
         <button type="button" class="btn sm correct-btn" id="removeCorrectWbBtn" style="display:none;">移出已答对题目</button>
         <button type="button" class="btn sm danger" id="resetChapterBtn">重置本章作答记录</button>
         <button type="button" class="btn sm danger" id="clearWrongBookBtn" style="display:none;">清空全部错题</button>
+        <button id="usageSettings" class="btn sm" type="button" title="使用随机标识统计近 30 天的访问、时长、题目对错、复习操作和附件点击。具体选项只保存在本机。">匿名统计</button>
       </div>
-    </div>
-
-    <div class="side-card">
-      <p class="side-footnote">作答、错题本、标星与核对进度均自动保存在本地浏览器中，刷新页面后自动保留。</p>
-      <button id="usageSettings" class="btn sm" type="button">使用统计设置</button>
     </div>
   </aside>
 </main>
@@ -1572,6 +1552,401 @@
 
 <div class="toast" id="toast" role="status" aria-live="polite"></div>
 
+<script id="lab-solutions">
+function experimentAnswers(labs) {
+  const promptCode = (lab,no) => labs[lab-1].questions[no-1].code;
+  const command = (note, code) => [note, {"终端命令":code}];
+  const runJob = (n, input, prepare="") => [
+    "set -eu",
+    'cd "$(dirname "$0")"',
+    'base="lab4/q' + n + '-$(date +%s)-$$"',
+    prepare,
+    'hadoop fs -mkdir -p "$base/input"',
+    'hadoop fs -put ' + input + ' "$base/input/"',
+    ['hadoop jar /apps/hadoop/share/hadoop/tools/lib/hadoop-streaming-*.jar',
+     '-D mapreduce.job.reduces=1',
+     n === 4 ? '-D mapreduce.job.output.key.comparator.class=org.apache.hadoop.mapreduce.lib.partition.KeyFieldBasedComparator -D mapreduce.partition.keycomparator.options=-k1,1n' : '',
+     '-files mapper.py,reducer.py',
+     '-mapper "python3 mapper.py" -reducer "python3 reducer.py"',
+     '-input "$base/input" -output "$base/output"'].filter(Boolean).join(" "),
+    'hadoop fs -cat "$base/output/part-*"'
+  ].filter(Boolean).join("\n");
+  const sparkStart = `from pyspark.sql import SparkSession
+spark = (SparkSession.builder.master("local[2]").appName("Practice")
+         .config("spark.sql.shuffle.partitions", "4").getOrCreate())`;
+  const rdd = code => sparkStart + "\nsc = spark.sparkContext\n\n" + code;
+  const sql = code => sparkStart + "\nfrom pyspark.sql import functions as F\n\n" + code;
+  return {
+    "lab1-q1": ["登录海豚实验室，打开个人中心的“我的班级”，进入课程并启动实验 1 或实验 4。等待远程桌面出现，打开终端执行下面的命令。截图保留桌面、终端和输出，避免显示账号信息。", {"终端命令":"pwd\npython3 --version"}],
+    "lab1-q2": command("打开桌面，新建 test 文件夹和空文件 a.txt。先复制并将副本命名为 b.txt，再把原文件改名为 c.txt。最后应只看到 b.txt 和 c.txt。也可以用以下命令完成。",`cd "$(xdg-user-dir DESKTOP)"
+mkdir test
+cd test
+touch a.txt
+cp a.txt b.txt
+mv a.txt c.txt
+ls -l`),
+    "lab1-q3": ["在 test 中右键单击 b.txt，选择文本编辑器，输入 Hello, Linux! 并保存。关闭后重新打开 b.txt，核实内容。截图同时显示文件名和正文。"],
+    "lab1-q4": ["在本机桌面创建 a1.txt，输入一行文字并保存。使用远程桌面工具栏的上传功能选择 a1.txt，将收到的文件放入远程桌面的 test 文件夹。再从远程文件管理器选中 test/b.txt，使用下载功能保存到本机桌面。分别打开两个目标文件，核对文件名与内容，保留上传和下载过程截图。"],
+    "lab1-q5": ["① 在本机打开 a1.txt，全选并复制。② 打开远程桌面工具栏的剪贴板，粘贴内容并发送到远程端。③ 在远程端新建 b1.txt，粘贴并保存。④ 在 b1.txt 中全选、复制，从平台剪贴板取回文本，在本机 a1.txt 中全选并粘贴，保存后核对两端内容。"],
+    "lab1-q6": ["random.sample 不重复抽取 20 个两位数。排序键的第一项让奇数排在前面，第二项让每组内部升序。输出首行是原列表，次行是排序结果。上传后在 test 文件夹打开终端。", {
+      "p1.py":`import random
+
+nums = random.sample(range(10, 100), 20)
+print(nums)
+print(sorted(nums, key=lambda x: (x % 2 == 0, x)))`,
+      "终端命令":"python3 p1.py > result.txt\ncat result.txt"
+    }],
+    "lab1-q7": ["将 p2.py 和 p2.txt 放在同一目录。共举手 147 次，一至四年级依次为 35、48、39、25 次，占 23.8%、32.7%、26.5%、17.0%。扇区大小取各年级的举手总次数。", {
+      "p2.py":String.raw`import csv
+from collections import Counter
+import matplotlib.pyplot as plt
+
+def get_tuplelist(filename):
+    with open(filename, encoding="utf-8") as f:
+        return [(grade, int(n)) for name, grade, n in csv.reader(f, delimiter="\t")]
+
+def get_grade(rows):
+    return [grade for grade, n in rows]
+
+rows = get_tuplelist("p2.txt")
+grades = get_grade(rows)
+labels = sorted(set(grades), key=grades.index)
+totals = Counter()
+for grade, n in rows:
+    totals[grade] += n
+values = [totals[g] for g in labels]
+for g in labels:
+    print(g, totals[g], "{:.1%}".format(totals[g] / sum(values)))
+plt.rcParams["font.sans-serif"] = ["Noto Sans CJK SC", "SimHei", "Arial Unicode MS", "Songti SC", "DejaVu Sans"]
+plt.pie(values, labels=labels, autopct="%.1f%%")
+plt.axis("equal")
+plt.tight_layout()
+plt.show()`,
+      "终端命令":"python3 p2.py"
+    }],
+    "lab1-q8": ["先筛选英文字母，再统一转换成大写，最后按 A 至 Z 输出出现过的字母。输入 AaB! c3b 时，依次得到 A 2、B 2、C 1。", {
+      "p3.py":`from string import ascii_letters, ascii_uppercase
+
+counts = {}
+for char in input():
+    if char in ascii_letters:
+        key = char.upper()
+        counts[key] = counts.get(key, 0) + 1
+for key in ascii_uppercase:
+    if key in counts:
+        print(key, counts[key])`,
+      "终端命令":"python3 p3.py"
+    }],
+    "lab2-q1": command("根目录列出一级目录。pwd 显示当前位置，whoami 显示用户名。最后两条命令分别显示用户和用户组的前五条记录。",`ls -l /
+pwd
+whoami
+head -n 5 /etc/passwd
+head -n 5 /etc/group`),
+    "lab2-q2": command("三次切换后依次位于 /usr/local、/usr 和当前用户的主目录。", "cd /usr/local\ncd ..\ncd ~"),
+    "lab2-q3": command("-a 包含隐藏文件，-l 显示权限、所有者、大小等详细信息。","ls -la /usr"),
+    "lab2-q4": command("先进入指定目录，-p 会一并创建缺少的父目录。","cd /tmp\nmkdir a\nmkdir -p a1/a2/a3/a4"),
+    "lab2-q5": command("用相对路径从最内层逐级删除本题建立的空目录，遇到非空目录会停止。","cd /tmp\nrmdir a\nrmdir -p a1/a2/a3/a4"),
+    "lab2-q6": command("在实验机中操作，确认目标路径没有同名文件或目录。复制目录时加 -r，写入 /usr 需要管理员权限。","sudo cp ~/.bashrc /usr/bashrc1\nmkdir /tmp/test\nsudo cp -r /tmp/test /usr/"),
+    "lab2-q7": command("移动后再改目录名，最终文件路径为 /usr/test2/bashrc1。先确认 /usr/test2 尚不存在。","sudo mv /usr/bashrc1 /usr/test/\nsudo mv /usr/test /usr/test2\nls -l /usr/test2/bashrc1"),
+    "lab2-q8": command("按原顺序输出整个文件。","cat ~/.bashrc"),
+    "lab2-q9": command("先输出最后一行，每行内部的字符顺序保持不变。","tac ~/.bashrc"),
+    "lab2-q10": command("空格键翻页，回车键前进一行，按 q 退出。","more ~/.bashrc"),
+    "lab2-q11": command("-n 20 指定从开头显示 20 行。","head -n 20 ~/.bashrc"),
+    "lab2-q12": command("从文件末尾取 20 行，仍按原顺序显示。","tail -n 20 ~/.bashrc"),
+    "lab2-q13": command("在 Linux 实验机确认 hello 尚不存在。GNU touch 的 -d 接受相对时间，前后两次 ls 可核对修改日期。",`cd /tmp
+touch hello
+ls -l --full-time hello
+touch -d "5 days ago" hello
+ls -l --full-time hello`),
+    "lab2-q14": command("只修改所有者。ls -l 结果的第三列应为 root。","sudo chown root /tmp/hello\nls -l /tmp/hello"),
+    "lab2-q15": command("从主目录递归查找，-type f 限定为普通文件，-name 精确匹配名称。",'find "$HOME" -type f -name ".bashrc"'),
+    "lab2-q16": command("在实验机根目录下打包。c 表示创建，x 表示解包，z 表示 gzip，f 后接压缩包名，-C 指定解压目录。",`cd /
+sudo mkdir test
+sudo tar -czf test.tar.gz test
+sudo tar -xzf test.tar.gz -C /tmp
+ls -ld /tmp/test`),
+    "lab2-q17": command("逐行查找包含 examples 的内容，默认区分大小写。", "grep 'examples' ~/.bashrc"),
+    "lab2-q18": command("双引号允许变量展开。如果输出为空，当前 Shell 中该变量可能未设置或值为空。",'echo "$JAVA_HOME"'),
+    "lab2-q19": command("仅在实验环境的练习文件上设置。7 等于读 4、写 2、执行 1 之和，权限应显示为 -rwxrwxrwx。","touch ~/a.txt\nchmod 777 ~/a.txt\nls -l ~/a.txt"),
+    "lab2-q20": command("按任务要求写入主目录下的 a.txt。双大于号在末尾追加，tail 用于核对最后一行。",'echo "最后一行" >> ~/a.txt\ntail -n 1 ~/a.txt'),
+    "lab2-q21": ["第一条命令按题面执行。第二条只匹配最后一个字段恰好为 /bin/bash 的记录。计数取决于实验机账户配置，可能包含 root。",{"终端命令":promptCode(2,21)+"\ngrep -c ':/bin/bash$' /etc/passwd"}],
+    "lab2-q22": ["将代码保存为 demo.sh，在对应目录中添加执行权限并运行。检查当前路径、/home 列表、包含 ssh 的进程行和结束提示。使用 bash demo.sh 也可直接执行。",{"demo.sh":promptCode(2,22),"终端命令":"chmod +x demo.sh\n./demo.sh"}],
+    "lab2-q23": ["两次 sleep 20 都在后台运行，脚本无需等待 40 秒。$! 只显示第二个 sleep 的进程号。两轮重定向均使用单个大于号，最终两个文件保留第二轮输出。立即检查进程，PID 以实际运行为准。",{"work.sh":promptCode(2,23),"终端命令":"bash work.sh\nps -ef | grep '[s]leep 20'\nhead etc_list.txt bash_proc.txt"}],
+    "lab3-q1": command("在实验平台终端启动 HDFS，检查启动日志中是否出现 NameNode、DataNode 和 SecondaryNameNode。",promptCode(3,1)),
+    "lab3-q2": command("单机实验环境应列出 NameNode、DataNode、SecondaryNameNode 和本次运行的 Jps。进程号随启动变化。","jps"),
+    "lab3-q3": command("在课程专用 HDFS 环境顺序执行，确认 /dir1、/dir2 和本地目标文件均为本题新建。修改所有者需要 HDFS 超级用户权限。追加时通过标准输入传入 test2。test3 应有 6 行，/dir2 有 2 个文件，合并后共 9 行。最后两条命令只用于清理本题目录。",String.raw`hdfs dfs -mkdir /dir1 /dir2
+printf 'one\ntwo\nthree\n' > test1
+printf 'four\nfive\nsix\n' > test2
+hdfs dfs -put test1 /dir1/
+hdfs dfs -put test2 /dir2/
+hdfs dfs -ls /dir1 /dir2
+hdfs dfs -mkdir /dir1/dir11
+hdfs dfs -cp /dir1/test1 /dir1/dir11/
+hdfs dfs -ls /dir1
+hdfs dfs -mv /dir1/dir11/test1 /dir1/dir11/test3
+hdfs dfs -du -h /dir1/dir11/test3
+hdfs dfs -ls /dir1/dir11/test3
+hdfs dfs -chmod 777 /dir1/dir11/test3
+hdfs dfs -chown zeno:hadoop /dir1/dir11/test3
+hdfs dfs -cat /dir2/test2 | hdfs dfs -appendToFile - /dir1/dir11/test3
+hdfs dfs -cat /dir1/dir11/test3
+hdfs dfs -cp /dir1/dir11/test3 /dir2/file1
+hdfs dfs -count /dir2 | awk '{print $2}'
+hdfs dfs -find / -name file1
+hdfs dfs -getmerge /dir2 merge.txt
+cat merge.txt
+hdfs dfs -rm -r /dir1
+hdfs dfs -rm -r /dir2`),
+    "lab3-q4": command("检查停止日志。关闭后再次运行 jps，确认三个 HDFS 服务进程已退出。",promptCode(3,4)+"\njps"),
+    "lab4-q1": command("在实验环境启动 HDFS 与 YARN，检查两组启动日志。",promptCode(4,1)),
+    "lab4-q2": command("核对五个服务进程。HDFS 包括 NameNode、DataNode 和 SecondaryNameNode，YARN 包括 ResourceManager 和 NodeManager。","jps"),
+    "lab4-q3": ["在独立目录保存成绩文件和两个 Python 文件，启动 Hadoop 后逐行执行命令。Mapper 输出学号和成绩，Reducer 对同一学号的记录计数并求平均。每条记录对应一门课。", {
+      "mapper.py":String.raw`import csv
+import sys
+
+for sid, course, score in csv.reader(sys.stdin):
+    print(sid, int(score), sep="\t")`,
+      "reducer.py":String.raw`import csv
+import sys
+from itertools import groupby
+
+data = csv.reader(sys.stdin, delimiter="\t")
+for sid, rows in groupby(data, key=lambda row: row[0]):
+    scores = [int(row[1]) for row in rows]
+    print(sid, len(scores), "{:.2f}".format(sum(scores) / len(scores)), sep="\t")`,
+      "scores.txt":promptCode(4,3),
+      "终端命令":runJob(3,"scores.txt").split("\n").slice(2).join("\n"),
+      "结果（学号、课程数、平均成绩）":"230001  3  88.67\n230002  2  83.50\n230003  2  86.00"
+    }],
+    "lab4-q4": ["在单独目录保存三个程序文件，执行 bash run_q4.sh。脚本生成三个输入文件。以数字为键，使用数值比较器并指定一个 Reducer，保证全局升序和连续行号。", {
+      "mapper.py":String.raw`import sys
+
+for line in sys.stdin:
+    print(int(line), 1, sep="\t")`,
+      "reducer.py":String.raw`import csv
+import sys
+
+for index, row in enumerate(csv.reader(sys.stdin, delimiter="\t"), 1):
+    print(index, row[0], sep="\t")`,
+      "run_q4.sh":runJob(4,"file1.txt file2.txt file3.txt",String.raw`printf '%s\n' 33 37 12 40 > file1.txt
+printf '%s\n' 45 16 39 58 > file2.txt
+printf '%s\n' 19 48 25 > file3.txt`),
+      "排序结果":"1 12\n2 16\n3 19\n4 25\n5 33\n6 37\n7 39\n8 40\n9 45\n10 48\n11 58"
+    }],
+    "lab4-q5": ["在单独目录保存四个文件并执行 bash run_q5.sh。允许同一买家重复购买，每件商品输出一次，按商品名汇总。每次随机生成的销量可以不同，各项相加应为 400。", {
+      "generate_buy.py":String.raw`import random
+
+goods = ["笔记本", "鼠标", "键盘", "耳机", "显示器", "充电宝"]
+with open("buy.txt", "w", encoding="utf-8") as f:
+    for i in range(1, 101):
+        items = [random.choice(goods) for _ in range(4)]
+        f.write("买家{}:{}\n".format(i, ",".join(items)))`,
+      "mapper.py":String.raw`import csv
+import sys
+
+for products in csv.reader(sys.stdin):
+    products[0] = products[0].split(":", 1)[1]
+    for name in products:
+        print(name, 1, sep="\t")`,
+      "reducer.py":String.raw`import sys
+import csv
+from itertools import groupby
+
+data = csv.reader(sys.stdin, delimiter="\t")
+for name, rows in groupby(data, key=lambda row: row[0]):
+    print(name, sum(int(row[1]) for row in rows), sep="\t")`,
+      "run_q5.sh":runJob(5,"buy.txt","python3 generate_buy.py")
+    }],
+    "lab4-q6": ["将 phone.txt 与三个程序文件放在同一目录，执行 bash run_q6.sh。中间字段数量不固定，从末尾取流量字段，号码按字符串分组。22 行合并成 21 组，总流量为 459290。重复号码的上行、下行和总流量分别为 2034、5892、7926。", {
+      "mapper.py":String.raw`import sys
+
+for line in sys.stdin:
+    fields = line.split()
+    print(fields[0], int(fields[-3]), int(fields[-2]), sep="\t")`,
+      "reducer.py":String.raw`import csv
+import sys
+from itertools import groupby
+
+data = csv.reader(sys.stdin, delimiter="\t")
+for phone, rows in groupby(data, key=lambda row: row[0]):
+    up = down = 0
+    for _, u, d in rows:
+        up += int(u)
+        down += int(d)
+    print(phone, up, down, up + down, sep="\t")`,
+      "run_q6.sh":runJob(6,"phone.txt")
+    }],
+    "lab5-q1": ["附件中有 7 条记录，最高的三个成绩依次为 95、92、90，分别来自 lisi、zhaojiu、zhangsan。将成绩转成整数后使用 top(3)。",{
+      "PySpark":rdd(`import csv
+
+rows = sc.textFile("stu-Scores1.txt").mapPartitions(lambda lines: csv.reader(lines))
+print(rows.map(lambda row: int(row[1])).top(3))`)
+    }],
+    "lab5-q2": ["① 设计部 3 人。② 男职工 5 人，女职工 2 人。③ 设计部 24600 元，销售部 16400 元，综合部 16200 元。④ 孙树和赵海媚均在综合部，分别为 52 岁和 50 岁。⑤ 孙树的工资最高，为 8900 元。",{
+      "PySpark":rdd(promptCode(5,2)+`
+from operator import add
+
+staff = sc.parallelize(data)
+print(staff.filter(lambda x: x[4] == "设计部").count())
+print(staff.map(lambda x: (x[2], 1)).reduceByKey(add).collect())
+print(staff.map(lambda x: (x[4], x[5])).reduceByKey(add).collect())
+print(staff.filter(lambda x: x[3] >= 50).map(lambda x: (x[1], x[4])).collect())
+print(staff.max(key=lambda x: x[5])[1])`)
+    }],
+    "lab5-q3": ["按姓名分组后求平均，保留两位小数。Lisi 83.67，Wangwu 88.33，Zhangsan 89.67，Zhaoliu 88.67。",{
+      "PySpark":rdd(`lines = sc.textFile("scores-[123].txt")
+pairs = lines.map(lambda line: line.split()).map(lambda x: (x[0], int(x[1])))
+averages = pairs.groupByKey().mapValues(lambda scores: sum(scores) / len(scores))
+for name, avg in averages.sortByKey().collect():
+    print(name, "{:.2f}".format(avg))`)
+    }],
+    "lab5-q4": ["按姓名分别排序，保留每组前三个分数，输出的姓名大小写与附件一致。",{
+      "PySpark":rdd(`lines = sc.textFile("stu-scores2.txt")
+pairs = lines.map(lambda line: line.split()).map(lambda x: (x[0], int(x[1])))
+top = pairs.groupByKey().mapValues(lambda values: sorted(values, reverse=True)[:3])
+for name, scores in top.sortByKey().collect():
+    print(name, *scores)`),
+      "结果":"lisi 88 85 82\nwangwu 98 97 93\nzhangsan 94 90 87"
+    }],
+    "lab5-q5": ["广播变量保存阈值，任务只在数值严格大于 3000 时累加。执行一次 foreach 后在驱动端读取累加器，用原列表复核。每次重新运行都创建新的累加器。",{
+      "PySpark":rdd(`import random
+
+numbers = [random.randrange(10000) for _ in range(100)]
+values = sc.parallelize(numbers)
+limit = sc.broadcast(3000)
+count = sc.accumulator(0)
+
+def record(n):
+    if n > limit.value:
+        count.add(1)
+
+values.foreach(record)
+print(count.value)
+assert count.value == sum(n > 3000 for n in numbers)`)
+    }],
+    "lab6-q1": ["① 9 个订单号，其中 8 单有已完成菜品。② 庭院点过牛肉汤和牛肉包。③ 小计为数量乘单价。④ 已完成的菜品共 488 元，含取消项目的全部明细合计 574 元。⑤ 共向 6 家下单，在 5 家实际消费。⑥ 好日子消费最多，68 + 38 + 58 = 164 元。⑦ 听海的菌菇单价最高，为 78 元。⑧ 对全部明细先按商家降序，再按小计升序排列。",{
+      "PySpark":sql(`# 保留订单号的前导零，只转换数量和单价
+orders = spark.read.csv("spark-df-zy1.txt", header=True)
+detail = (orders.withColumn("数量", F.col("数量").cast("int"))
+          .withColumn("单价", F.col("单价").cast("int"))
+          .withColumn("小计", F.col("数量") * F.col("单价")))
+paid = detail.filter(F.col("状态") == "已完成")
+
+# 1、2 按订单号去重，查询庭院的菜品
+print(detail.select("订单号").distinct().count())
+print(paid.select("订单号").distinct().count())
+detail.filter(F.col("商家") == "庭院").select("品名").distinct().show()
+
+# 3、4 部分订单只有个别菜品取消，按明细状态计算支出
+detail.select("订单号", "品名", "小计", "状态").show()
+print(paid.agg(F.sum("小计")).first()[0])
+print(detail.agg(F.sum("小计")).first()[0])
+
+# 5、6 分别统计下单商家和实际消费商家
+shops = paid.groupBy("商家").agg(F.sum("小计").alias("消费额"))
+print(detail.select("商家").distinct().count(), shops.count())
+shops.orderBy(F.desc("消费额")).show(1)
+
+# 7、8 按单价选最贵的菜，按指定顺序排列全部明细
+paid.orderBy(F.desc("单价")).select("商家", "品名", "单价").show(1)
+detail.orderBy(F.desc("商家"), F.asc("小计")).show(truncate=False)`)
+    }],
+    "lab6-q2": [`① 原表有 203 行、5 列。② 中标率等于发牌数除以申请人数。先转换年份与英文月份，再按数值排序。
+③ 2018 年 1 至 12 月中标率依次为 5.3832%、5.0256%、4.5403%、5.8133%、5.1433%、5.1390%、5.1375%、5.3965%、6.7209%、5.8990%、6.6342%、7.7671%。
+④ 平均价超过 9 万元的月份有 8 个。2013 年 3 月为 91898 元。2017 年 5、7、8、9、10、11、12 月分别为 90209、92250、91629、91415、93540、93130、92848 元。
+⑤ 2018 年 12 月最高，12850 ÷ 165442 ≈ 7.7671%。
+⑥ 2002 至 2018 年最低中标价依次为 13100、18800、10800、25000、26900、38500、8100、26600、10400、38300、52800、73400、73200、74000、82200、87600、86900 元。`, {
+      "PySpark":sql(`# 1 统计原始规模，按原列顺序命名
+raw = spark.read.csv("vehicle.csv", header=True, inferSchema=True)
+print(raw.count(), len(raw.columns))
+df = raw.toDF("date", "issued", "lowest", "average", "applicants")
+
+# 2 日期中连字符左侧为年份减 2000，右侧为英文月份
+parts = F.split("date", "-")
+months = "Jan Feb Mar Apr May Jun Jul Aug Sep Oct Nov Dec".split()
+month_id = F.create_map(*[F.lit(v) for i, m in enumerate(months, 1) for v in (m, i)])
+df = (df.withColumn("year", parts[0].cast("int") + 2000)
+      .withColumn("month", month_id[parts[1]])
+      .withColumn("rate", F.col("issued") / F.col("applicants")))
+
+# 3 逐月显示中标率
+y18 = df.filter(F.col("year") == 2018)
+y18.orderBy("month").select("month", "rate", F.round(F.col("rate")*100, 4).alias("百分比")).show()
+
+# 4、5 比较平均价和未舍入的中标率
+high = df.filter(F.col("average") > 90000)
+high.orderBy("year", "month").select("year", "month", "average").show()
+y18.orderBy(F.desc("rate")).select("month", "rate").show(1)
+
+# 6 按年取每月最低价中的最小值
+df.groupBy("year").agg(F.min("lowest").alias("min_price")).orderBy("year").show()`)
+    }],
+    "lab6-q3": [`① 2021 年中国排放总量为 11472.369171 百万吨，人均 8.045741 吨。
+② 按示例排除全球汇总和国际运输，各国及地区历史累计排放 1693867.357528 百万吨。
+③ 数据中的 Per Capita 表示人均二氧化碳排放量。按示例计算有效年份的平均值，绘制前 20 名。数据中没有直接记录能源使用量。
+④ 单年排放总量最高的是 2021 年的中国。⑤ 2021 年人均排放最高的是卡塔尔，35.587357 吨。
+⑥ 按示例绘制 2000 至 2021 年中国排放总量。⑦ 逐年排名覆盖 272 年，2006 至 2021 年均为中国第一。
+⑧ 2021 年前十名依次是中国、美国、印度、俄罗斯、日本、伊朗、德国、沙特阿拉伯、印度尼西亚、韩国。
+⑨⑩ 各国历史总量除以第二问总量得到占比。美国 421906.855203 百万吨，占 24.9079%；中国 249352.817660 百万吨，占 14.7209%。完整排名由代码输出。`,{
+      "PySpark":sql(`from pyspark.sql import Window
+import matplotlib.pyplot as plt
+
+# 排除汇总项和总量为零的记录，按示例将缺失的人均值补为零
+raw = spark.read.csv("co2.csv", header=True, inferSchema=True, nullValue="NA")
+df = (raw.filter(~F.col("Country").isin("Global", "International Transport"))
+      .filter(F.col("Total") != 0).na.fill(0)
+      .withColumnRenamed("Per Capita", "PerCapita")
+      .withColumn("Total", F.col("Total").cast("decimal(20,6)")).cache())
+
+# 1、2 查询中国 2021 年的记录和各国历史排放总量
+latest = df.filter(F.col("Year") == 2021)
+latest.filter(F.col("Country") == "China").show(truncate=False)
+total = df.agg(F.sum("Total")).first()[0]
+print(total)
+
+# 3 按历年平均人均排放量取前 20 名
+means = df.groupBy("Country").agg(F.avg("PerCapita").alias("avg_pc"))
+top = means.orderBy(F.desc("avg_pc")).take(20)
+plt.figure(figsize=(10, 7))
+plt.barh([r["Country"] for r in top], [r["avg_pc"] for r in top])
+plt.gca().invert_yaxis()
+plt.xlabel("Mean CO2 per capita (tonnes)")
+plt.tight_layout()
+plt.show()
+
+# 4、5 比较单年总量和 2021 年人均值
+df.orderBy(F.desc("Total")).select("Country", "Year", "Total").show(1)
+latest.orderBy(F.desc("PerCapita")).select("Country", "PerCapita").show(1)
+
+# 6 按时间顺序绘制中国排放总量
+china = df.filter((F.col("Country") == "China") & (F.col("Year") >= 2000))
+series = china.orderBy("Year").select("Year", "Total").collect()
+plt.figure(figsize=(9, 4))
+plt.plot([r[0] for r in series], [float(r[1]) for r in series], marker="o")
+plt.xlabel("Year")
+plt.ylabel("China CO2 (Mt)")
+plt.tight_layout()
+plt.show()
+
+# 7 在每个年份内部排名，保留并列第一
+w = Window.partitionBy("Year").orderBy(F.desc("Total"))
+annual = (df.withColumn("pos", F.rank().over(w)).filter("pos = 1")
+          .select("Year", "Country", "Total").orderBy("Year", "Country"))
+annual.show(annual.count(), truncate=False)
+
+# 8 查询 2021 年前十名
+latest.orderBy(F.desc("Total")).select("Country", "Total").show(10, truncate=False)
+
+# 9、10 合并显示历史排放总量和百分比，分母与第二问一致
+sums = df.groupBy("Country").agg(F.sum("Total").alias("emissions"))
+shares = (sums.withColumn("percent", F.col("emissions") * 100.0 / float(total))
+          .orderBy(F.desc("emissions"), "Country"))
+shares.show(shares.count(), truncate=False)
+df.unpersist()`)
+    }],
+  };
+}
+</script>
 <script>
 const QUESTION_BANK = {
   courseTitle: "大数据技术与应用",
@@ -6464,6 +6839,7 @@ echo "脚本结束"`,
   }
 ];
 
+const solutions = experimentAnswers(LABS);
 for (const lab of LABS) {
   lab.isLab = true;
   lab.source = `简答题 · 共 ${lab.questions.length} 题`;
@@ -6471,8 +6847,9 @@ for (const lab of LABS) {
     q.id = `${lab.id}-q${index + 1}`;
     q.no = index + 1;
     q.type = "lab";
-    q.answer ??= "";
-    q.explanation ??= "";
+    const [answer, files = {}] = solutions[q.id];
+    q.answer = answer;
+    q.solutionFiles = files;
   });
 }
 
@@ -6984,7 +7361,9 @@ function buildLabCard(q) {
   const tasks = q.tasks.length === 1
     ? `<p>${formatText(q.tasks[0])}</p>`
     : `<ol>${q.tasks.map(task => `<li>${formatText(task)}</li>`).join("")}</ol>`;
-  const explanation = [q.answer, q.explanation].filter(Boolean).join("\n\n");
+  const blocks = expanded ? Object.entries(q.solutionFiles).map(([name, text]) =>
+    `<div class="solution-file">${escapeHtml(name)}</div><pre class="code-block"><code>${escapeHtml(text)}</code></pre>`
+  ).join("") : "";
   return `<article class="q-card lab-card" id="card-${q.id}" data-qid="${q.id}">
     <div class="q-header">
       <div class="q-badges">
@@ -7001,7 +7380,7 @@ function buildLabCard(q) {
     ${q.submit ? `<p class="lab-submit"><strong>提交要求</strong>${escapeHtml(q.submit)}</p>` : ""}
     ${expanded ? `<div class="explain-box">
       <div class="explain-head"><span class="explain-title">答案解析</span></div>
-      <div class="explain-body">${formatText(explanation || "待补充")}</div>
+      <div class="explain-body">${escapeHtml(q.answer)}</div>${blocks}
     </div>` : ""}
     <div class="q-actions">
       <button type="button" class="btn sm${reviewed ? " correct-btn" : ""}" data-action="review" data-qid="${q.id}" aria-pressed="${reviewed}">${reviewed ? "已复习" : "标记已复习"}</button>
@@ -7273,9 +7652,6 @@ function renderQuestions(deck, orderedQuestions, filteredQuestions) {
 function renderSidebar(deck, orderedQuestions, filteredQuestions, stats) {
   const store = getActiveStore();
   document.getElementById("sideCardTitle").textContent = deck.isLab ? "实验题目" : deck.isWrongBook ? "错题答题卡" : "本章答题卡";
-  document.querySelector(".side-footnote").textContent = deck.isLab
-    ? "点击题号跳转。复习进度和标星单独保存在本地浏览器中。"
-    : "作答、错题本、标星与核对进度均自动保存在本地浏览器中，刷新页面后自动保留。";
   document.getElementById("sideProgressText").textContent = `${stats.answered} / ${stats.total}`;
   document.getElementById("statAnswered").textContent = stats.answered;
   document.getElementById("statCorrect").textContent = stats.correct;
@@ -7968,16 +8344,12 @@ document.addEventListener("keydown", e => {
 
 const usage = (() => {
   const key = "bigdata_quiz_opt_in_v1";
-  const box = document.getElementById("usageChoice");
   const settings = document.getElementById("usageSettings");
-  const toggle = document.getElementById("usageSwitch");
-  const status = document.getElementById("usageStatus");
   const online = location.origin === "https://pluto-42.github.io";
   if (!online) {
-    settings.hidden = true;
+    settings.remove();
     return {add() {}, view() {}};
   }
-  box.hidden = false;
   let visitor = "", deck = "", queue = [], pending = false;
   let lastInput = Date.now(), seconds = 0, lastTick = Date.now();
   function flush() {
@@ -8009,8 +8381,7 @@ const usage = (() => {
   function sync() {
     const pref = localStorage.getItem(key);
     visitor = pref && pref !== "off" ? pref : "";
-    status.textContent = visitor ? "进度保存在本机 · 匿名统计已开启，可关闭" : "进度保存在本机 · 匿名统计已关闭";
-    settings.textContent = toggle.textContent = visitor ? "关闭匿名统计" : "开启匿名统计";
+    settings.textContent = visitor ? "关闭匿名统计" : "开启匿名统计";
     seconds = 0;
     lastTick = lastInput = Date.now();
     if (visitor) {
@@ -8022,9 +8393,8 @@ const usage = (() => {
     localStorage.setItem(key,value);
     sync();
   }
-  settings.onclick = toggle.onclick = () => {
+  settings.onclick = () => {
     choose(visitor ? "off" : crypto.randomUUID());
-    showToast(visitor ? "已开启匿名统计" : "已关闭统计，进度继续保存在当前浏览器");
   };
   window.addEventListener("storage", e => { if (e.key === key || e.key === null) sync(); });
   document.addEventListener("click", e => {
