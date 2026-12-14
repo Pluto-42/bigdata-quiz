@@ -1397,6 +1397,13 @@
       grid-template-columns: repeat(5, 1fr);
     }
   }
+  #usageChoice {
+    margin: 0 0 14px; padding: 12px 16px; border-radius: 12px;
+    background: var(--card); border: 1px solid var(--border);
+    font-size: 14px; line-height: 1.7; color: var(--secondary);
+  }
+  #usageChoice div { display:flex; gap:8px; margin-top:8px; flex-wrap:wrap }
+  #usageSettings { margin-top: 8px }
 </style>
 </head>
 <body>
@@ -1450,6 +1457,11 @@
 
 <main class="layout">
   <section class="workspace" aria-label="刷题区">
+    <section id="usageChoice" hidden aria-label="使用统计设置">
+      <strong>练习进度自动保存在当前浏览器。</strong>
+      是否允许匿名统计访问、活跃时长、题目对错、复习操作和附件点击？使用随机标识区分浏览器，统计近 30 天的数据。不会上传具体选项。可在答题卡底部更改。
+      <div><button id="usageYes" class="btn sm" type="button">允许统计</button><button id="usageNo" class="btn sm" type="button">仅本地保存</button></div>
+    </section>
     <div class="controls-card">
       <div class="controls-row">
         <div class="toolbar" role="tablist" aria-label="刷题视图模式">
@@ -1541,6 +1553,7 @@
 
     <div class="side-card">
       <p class="side-footnote">作答、错题本、标星与核对进度均自动保存在本地浏览器中，刷新页面后自动保留。</p>
+      <button id="usageSettings" class="btn sm" type="button">使用统计设置</button>
     </div>
   </aside>
 </main>
@@ -7329,6 +7342,7 @@ function syncHeaderHeight() {
 
 function renderAll() {
   const deck = getActiveDeck();
+  usage.view(deck.id);
   const ordered = getOrderedQuestions(deck);
   const filtered = getFilteredQuestions(ordered);
   const stats = computeDeckStats(deck);
@@ -7364,13 +7378,14 @@ function checkOneQuestion(qId) {
   const deck = getActiveDeck();
   const store = getActiveStore();
   const q = deck.questions.find(item => item.id === qId);
-  if (!q) return;
+  if (!q || isGraded(q, store)) return;
   if (getSelection(qId, store).length === 0) {
     showToast("请先选择选项后再核对本题");
     return;
   }
   store.checked[qId] = true;
   const res = getGradeResult(q, store);
+  usage.add(res, qId);
   let msg = "";
   if (res === "wrong") {
     if (!deck.isWrongBook) {
@@ -7387,6 +7402,7 @@ function checkOneQuestion(qId) {
 
 function redoOneQuestion(qId) {
   const store = getActiveStore();
+  usage.add("retry", qId);
   delete store.selections[qId];
   delete store.checked[qId];
   delete store.revealAnswer[qId];
@@ -7411,12 +7427,14 @@ function toggleAnswer(qId) {
 function toggleExplain(qId) {
   const store = getActiveStore();
   store.revealExplain[qId] = !store.revealExplain[qId];
+  if (store.revealExplain[qId]) usage.add("explain", qId);
   saveState();
   renderAll();
 }
 
 function toggleStar(qId) {
   state.starred[qId] = !state.starred[qId];
+  if (state.starred[qId]) usage.add("star", qId);
   saveState();
   renderAll();
 }
@@ -7438,6 +7456,7 @@ function gradeActiveDeck() {
       const wasGraded = Boolean(store.checked[q.id]);
       store.checked[q.id] = true;
       const res = getGradeResult(q, store);
+      if (!wasGraded && res !== "unanswered") usage.add(res, q.id);
       if (res === "wrong" && !wasGraded) {
         if (!deck.isWrongBook) {
           if (addToWrongBook(q.id)) newlyAddedToWb++;
@@ -7784,6 +7803,7 @@ document.getElementById("questionContainer").addEventListener("click", e => {
 
   if (action === "review") {
     labState.reviewed[qId] = !labState.reviewed[qId];
+    if (labState.reviewed[qId]) usage.add("review", qId);
     saveState();
     renderAll();
   }
@@ -7945,6 +7965,87 @@ document.addEventListener("keydown", e => {
   }
 });
 
+const usage = (() => {
+  const key = "bigdata_quiz_opt_in_v1";
+  const box = document.getElementById("usageChoice");
+  const settings = document.getElementById("usageSettings");
+  let visitor = "", deck = "", queue = [], pending = false;
+  let lastInput = Date.now(), seconds = 0, lastTick = Date.now();
+  function flush() {
+    pending = false;
+    if (!visitor || !queue.length || localStorage.getItem(key) !== visitor) {
+      queue = [];
+      return;
+    }
+    const events = queue.splice(0);
+    fetch("https://pluto-bigdata-quiz.kerunzhu.chatgpt.site/api/collect", {
+      method:"POST", credentials:"omit", referrerPolicy:"no-referrer", keepalive:true,
+      body:JSON.stringify({visitor,events})
+    }).then(res => {
+      if (!res.ok) console.warn("统计服务返回", res.status);
+    }).catch(error => console.warn("统计服务连接失败", error));
+  }
+  function add(kind, item="") {
+    if (!visitor) return;
+    queue.push([kind,item]);
+    if (!pending) {
+      pending = true;
+      queueMicrotask(flush);
+    }
+  }
+  function view(id) {
+    if (deck !== id) add("view", id);
+    deck = id;
+  }
+  function sync() {
+    const pref = localStorage.getItem(key);
+    visitor = pref && pref !== "off" ? pref : "";
+    box.hidden = pref !== null;
+    settings.textContent = visitor ? "关闭匿名统计" : "使用统计设置";
+    seconds = 0;
+    lastTick = lastInput = Date.now();
+    if (visitor) {
+      add("open");
+      if (deck) add("view", deck);
+    }
+  }
+  function choose(value) {
+    localStorage.setItem(key,value);
+    sync();
+  }
+  document.getElementById("usageYes").onclick = () => choose(crypto.randomUUID());
+  document.getElementById("usageNo").onclick = () => choose("off");
+  settings.onclick = () => {
+    if (visitor) {
+      choose("off");
+      showToast("已关闭统计，进度继续保存在当前浏览器");
+    } else {
+      mobileSheetOpen = false;
+      renderAll();
+      box.hidden = false;
+      window.scrollTo({top:0});
+    }
+  };
+  window.addEventListener("storage", e => { if (e.key === key || e.key === null) sync(); });
+  document.addEventListener("click", e => {
+    const card = e.target.closest("a[download]")?.closest(".lab-card");
+    if (card) add("download", card.dataset.qid);
+  });
+  for (const name of ["pointerdown","keydown","scroll","visibilitychange"]) {
+    document.addEventListener(name, () => { lastInput = Date.now(); }, {passive:true});
+  }
+  setInterval(() => {
+    const now = Date.now();
+    if (visitor && document.visibilityState==="visible" && document.hasFocus() &&
+        now-lastInput < 120000 && now-lastTick < 15000) {
+      seconds += (now-lastTick)/1000;
+      if (seconds >= 60) { add("minute"); seconds -= 60; }
+    }
+    lastTick = now;
+  },5000);
+  sync();
+  return {add,view};
+})();
 window.addEventListener("resize", syncHeaderHeight);
 renderAll();
 </script>
