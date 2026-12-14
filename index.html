@@ -1402,7 +1402,8 @@
     background: var(--card); border: 1px solid var(--border);
     font-size: 14px; line-height: 1.7; color: var(--secondary);
   }
-  #usageChoice div { display:flex; gap:8px; margin-top:8px; flex-wrap:wrap }
+  #usageChoice summary { cursor: pointer; color: var(--secondary); }
+  #usageChoice p { margin: 8px 0; }
   #usageSettings { margin-top: 8px }
 </style>
 </head>
@@ -1457,11 +1458,11 @@
 
 <main class="layout">
   <section class="workspace" aria-label="刷题区">
-    <section id="usageChoice" hidden aria-label="使用统计设置">
-      <strong>练习进度自动保存在当前浏览器。</strong>
-      是否允许匿名统计访问、活跃时长、题目对错、复习操作和附件点击？使用随机标识区分浏览器，统计近 30 天的数据。不会上传具体选项。可在答题卡底部更改。
-      <div><button id="usageYes" class="btn sm" type="button">允许统计</button><button id="usageNo" class="btn sm" type="button">仅本地保存</button></div>
-    </section>
+    <details id="usageChoice" hidden>
+      <summary id="usageStatus"></summary>
+      <p>练习记录自动保存在本浏览器。线上版默认统计访问、活跃时长、题目对错、复习操作和附件点击，使用随机标识区分浏览器，展示最近 30 天的汇总。不会上传姓名、学号或具体选项。关闭后停止发送，进度照常保存。</p>
+      <button id="usageSwitch" class="btn sm" type="button"></button>
+    </details>
     <div class="controls-card">
       <div class="controls-row">
         <div class="toolbar" role="tablist" aria-label="刷题视图模式">
@@ -7969,6 +7970,14 @@ const usage = (() => {
   const key = "bigdata_quiz_opt_in_v1";
   const box = document.getElementById("usageChoice");
   const settings = document.getElementById("usageSettings");
+  const toggle = document.getElementById("usageSwitch");
+  const status = document.getElementById("usageStatus");
+  const online = location.origin === "https://pluto-42.github.io";
+  if (!online) {
+    settings.hidden = true;
+    return {add() {}, view() {}};
+  }
+  box.hidden = false;
   let visitor = "", deck = "", queue = [], pending = false;
   let lastInput = Date.now(), seconds = 0, lastTick = Date.now();
   function flush() {
@@ -8000,8 +8009,8 @@ const usage = (() => {
   function sync() {
     const pref = localStorage.getItem(key);
     visitor = pref && pref !== "off" ? pref : "";
-    box.hidden = pref !== null;
-    settings.textContent = visitor ? "关闭匿名统计" : "使用统计设置";
+    status.textContent = visitor ? "进度保存在本机 · 匿名统计已开启，可关闭" : "进度保存在本机 · 匿名统计已关闭";
+    settings.textContent = toggle.textContent = visitor ? "关闭匿名统计" : "开启匿名统计";
     seconds = 0;
     lastTick = lastInput = Date.now();
     if (visitor) {
@@ -8013,18 +8022,9 @@ const usage = (() => {
     localStorage.setItem(key,value);
     sync();
   }
-  document.getElementById("usageYes").onclick = () => choose(crypto.randomUUID());
-  document.getElementById("usageNo").onclick = () => choose("off");
-  settings.onclick = () => {
-    if (visitor) {
-      choose("off");
-      showToast("已关闭统计，进度继续保存在当前浏览器");
-    } else {
-      mobileSheetOpen = false;
-      renderAll();
-      box.hidden = false;
-      window.scrollTo({top:0});
-    }
+  settings.onclick = toggle.onclick = () => {
+    choose(visitor ? "off" : crypto.randomUUID());
+    showToast(visitor ? "已开启匿名统计" : "已关闭统计，进度继续保存在当前浏览器");
   };
   window.addEventListener("storage", e => { if (e.key === key || e.key === null) sync(); });
   document.addEventListener("click", e => {
@@ -8043,7 +8043,12 @@ const usage = (() => {
     }
     lastTick = now;
   },5000);
-  sync();
+  if (localStorage.getItem(key) === null) {
+    const privateMode = navigator.globalPrivacyControl === true || navigator.doNotTrack === "1";
+    choose(privateMode ? "off" : crypto.randomUUID());
+  } else {
+    sync();
+  }
   return {add,view};
 })();
 window.addEventListener("resize", syncHeaderHeight);
