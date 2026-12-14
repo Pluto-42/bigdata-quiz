@@ -1,0 +1,7 @@
+zhangsan,90 
+lisi,95 
+wangwu,80 
+zhaoliu,70
+qianqi,82
+sunba,88
+zhaojiu,92

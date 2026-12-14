@@ -1,0 +1,15 @@
+zhangsan 90
+lisi 85
+zhangsan 87
+wangwu 93
+lisi 65
+zhangsan 76
+wangwu 78
+lisi 60
+zhangsan 94
+wangwu 97
+lisi 88
+zhangsan 80
+wangwu 88
+lisi 82
+wangwu 98
