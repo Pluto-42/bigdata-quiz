@@ -1767,7 +1767,7 @@ for line in sys.stdin:
     score = int(parts[1])
 
     if last_key is not None and student != last_key:
-        print(last_key, count, "%.2f" % (total / count), sep="\t")
+        print(last_key, count, round(total / count, 2), sep="\t")
         total = 0
         count = 0
 
@@ -1776,10 +1776,10 @@ for line in sys.stdin:
     last_key = student
 
 if count > 0:
-    print(last_key, count, "%.2f" % (total / count), sep="\t")`,
+    print(last_key, count, round(total / count, 2), sep="\t")`,
       "scores.txt":promptCode(4,3),
       "终端命令":runJob(3,"scores.txt"),
-      "结果（学号、课程数、平均成绩）":"230001  3  88.67\n230002  2  83.50\n230003  2  86.00"
+      "结果（学号、课程数、平均成绩）":"230001  3  88.67\n230002  2  83.5\n230003  2  86.0"
     }],
     "lab4-q4": ["在文件所在目录执行 bash run_q4.sh。脚本创建三个输入文件。Hadoop 按第一列的数值升序排列，交给一个 Reducer。每读到一个数字，行号就加 1。重跑时将路径中的 q4 统一换成新目录名。", {
       "mapper.py":String.raw`import sys
@@ -1915,7 +1915,7 @@ def average(scores):
 
 result = groups.mapValues(average)
 for name, score in result.collect():
-    print(name, "%.2f" % score)`)
+    print(name, round(score, 2))`)
     }],
     "lab5-q4": ["按姓名分别排序，保留每组前三个分数，输出的姓名大小写与附件一致。",{
       "PySpark":rdd(`lines = sc.textFile("stu-scores2.txt")
